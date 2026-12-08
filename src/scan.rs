@@ -17,6 +17,8 @@ pub enum Risk {
     Review,
     /// Hanya informasi, tidak bisa dihapus dari aplikasi ini.
     Info,
+    /// Temuan keamanan yang kemungkinan besar berbahaya. Tidak pernah dicentang otomatis.
+    Threat,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -25,6 +27,8 @@ pub enum Action {
     RemoveContents,
     Shell(String),
     AdminShell(String),
+    /// Pindahkan ke folder karantina (bisa dikembalikan), untuk temuan keamanan.
+    Quarantine,
     None,
 }
 
@@ -36,10 +40,11 @@ pub enum Group {
     System,
     Large,
     AppData,
+    Security,
 }
 
 impl Group {
-    pub const ALL: [Group; 6] = [Group::Project, Group::DevCache, Group::AppCache, Group::System, Group::Large, Group::AppData];
+    pub const ALL: [Group; 7] = [Group::Security, Group::Project, Group::DevCache, Group::AppCache, Group::System, Group::Large, Group::AppData];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -49,6 +54,7 @@ impl Group {
             Group::System => t("Sistem & Trash", "System & Trash"),
             Group::Large => t("File besar & installer", "Large files & installers"),
             Group::AppData => t("Data aplikasi", "App data"),
+            Group::Security => t("Keamanan", "Security"),
         }
     }
 
@@ -60,6 +66,10 @@ impl Group {
             Group::System => t("Trash, log, snapshot Time Machine, lampiran Mail, backup iPhone.", "Trash, logs, local Time Machine snapshots, Mail attachments, iPhone backups."),
             Group::Large => t("File di atas 500 MB dan installer di atas 50 MB. Tidak pernah dicentang otomatis.", "Files over 500 MB and installers over 50 MB. Never checked automatically."),
             Group::AppData => t("Hanya info. Hapus lewat pengaturan aplikasinya.", "Info only. Clear it from the app's own settings."),
+            Group::Security => t(
+                "Pemeriksaan heuristik: LaunchAgent/Daemon, adware yang dikenal, tanda ransomware, aplikasi yang ditolak Gatekeeper, program tak bertanda tangan, profil konfigurasi, dan ClamAV bila terpasang. Bukan pengganti antivirus; XProtect bawaan macOS tetap aktif. Temuan dipindah ke karantina, bukan dihapus.",
+                "Heuristic checks: LaunchAgents/Daemons, known adware, ransomware signs, apps rejected by Gatekeeper, unsigned programs, configuration profiles, and ClamAV if installed. Not a replacement for antivirus; macOS XProtect stays active. Findings are moved to quarantine, not deleted.",
+            ),
         }
     }
 }
@@ -247,6 +257,27 @@ fn demo_items(prog: &Progress) -> Vec<Item> {
         (AppData, "Data app: Google\x1fApp data: Google", 46_800_000_000, Info, Action::None, "Hapus lewat pengaturan aplikasinya, bukan dari sini.\x1fClear it from the app's own settings, not here.", false),
         (AppData, "Data app: Slack\x1fApp data: Slack", 2_300_000_000, Info, Action::None, "Hapus lewat pengaturan aplikasinya, bukan dari sini.\x1fClear it from the app's own settings, not here.", false),
     ];
+    let demo_threats = [
+        (
+            "LaunchAgent: com.updater.helper.plist",
+            Threat,
+            Action::Quarantine,
+            "Menjalankan helper dari lokasi atau skrip mencurigakan.\x1fRuns helper from a suspicious location or script.",
+        ),
+        (
+            "Program: ~/Downloads/Player_Installer",
+            Review,
+            Action::Quarantine,
+            "Program tidak bertanda tangan. Jangan jalankan kalau asalnya tidak jelas.\x1fUnsigned program. Don't run it unless you trust its source.",
+        ),
+        (
+            "ClamAV belum terpasang\x1fClamAV is not installed",
+            Info,
+            Action::None,
+            "Untuk deteksi virus berbasis signature, pasang ClamAV: brew install clamav.\x1fFor signature-based virus detection, install ClamAV: brew install clamav.",
+        ),
+    ];
+    let threats = demo_threats.into_iter().map(|(label, risk, action, note)| Item { group: Security, label: label.into(), path: None, size: None, risk, action, note: note.into(), checked: false });
     for _ in 0..40 {
         prog.files.fetch_add(31_337, Ordering::Relaxed);
         std::thread::sleep(Duration::from_millis(25));
@@ -256,6 +287,7 @@ fn demo_items(prog: &Progress) -> Vec<Item> {
         .map(|(group, label, size, risk, action, note, checked)| Item { group: *group, label: label.to_string(), path: None, size: Some(*size), risk: *risk, action: action.clone(), note: note.to_string(), checked: *checked })
         .collect();
     items.sort_by(|a, b| b.size.cmp(&a.size));
+    items.extend(threats);
     items
 }
 
@@ -295,7 +327,8 @@ pub fn scan(prog: &Progress) -> Vec<Item> {
         }
     }
 
-    // Scan seluruh folder user: project build output + file besar.
+    let mut ransom = Vec::new();
+    // Scan seluruh folder user: project build output, file besar, tanda ransomware.
     for root in [home.clone(), PathBuf::from("/Users/Shared")] {
         prog.set(&format!("{} {}", t("menelusuri", "walking"), rel(&root, &home)));
         let h = home.clone();
@@ -321,6 +354,9 @@ pub fn scan(prog: &Progress) -> Vec<Item> {
                     items.push(item(Group::Project, with_suffix(label, rel(proj, &home)), p, *risk, Action::Remove, note, !gated || stale));
                 }
             } else if e.file_type.is_file() {
+                if let Some(hit) = crate::security::ransom_kind(&p) {
+                    ransom.push((p.clone(), hit));
+                }
                 let Ok(m) = fs::symlink_metadata(&p) else { continue };
                 let size = m.blocks() * 512;
                 let installer = ext_in(&p, INSTALLER_EXT);
@@ -350,6 +386,8 @@ pub fn scan(prog: &Progress) -> Vec<Item> {
 
     prog.set(t("perintah sistem", "system commands"));
     items.extend(command_items(&home));
+    prog.set(t("pemeriksaan keamanan", "security checks"));
+    items.extend(crate::security::check(prog, ransom));
     items.sort_by(|a, b| b.size.cmp(&a.size));
     items
 }

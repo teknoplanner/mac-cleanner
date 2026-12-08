@@ -50,6 +50,7 @@ pub fn run(item: &Item) -> Result<(), String> {
             let script = format!("do shell script \"{}\" with administrator privileges", cmd.replace('\\', "\\\\").replace('"', "\\\""));
             shell(&format!("osascript -e '{}'", script.replace('\'', "'\\''")))
         }
+        Action::Quarantine => crate::security::quarantine(item.path.as_deref().ok_or("tanpa path")?),
         Action::None => Ok(()),
     }
 }

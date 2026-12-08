@@ -1,6 +1,7 @@
 mod clean;
 mod i18n;
 mod scan;
+mod security;
 
 use eframe::egui::{self, pos2, vec2, Align2, Color32, CornerRadius, FontId, Key, Margin, Modifiers, Pos2, Rect, RichText, Sense, Shape, Stroke};
 use egui_phosphor::regular as icon;
@@ -68,6 +69,7 @@ fn group_look(g: Group) -> (&'static str, Color32) {
         Group::System => (icon::TRASH, Color32::from_rgb(232, 128, 40)),
         Group::Large => (icon::FILE_ARCHIVE, Color32::from_rgb(214, 76, 120)),
         Group::AppData => (icon::DATABASE, Color32::from_rgb(130, 132, 140)),
+        Group::Security => (icon::SHIELD_CHECKERED, Color32::from_rgb(220, 64, 80)),
     }
 }
 
@@ -77,6 +79,7 @@ fn risk_look(r: Risk) -> (&'static str, &'static str, Color32) {
         Risk::Redownload => (icon::ARROWS_CLOCKWISE, t("Download ulang", "Re-download"), BLUE),
         Risk::Review => (icon::WARNING, t("Periksa dulu", "Review first"), AMBER),
         Risk::Info => (icon::INFO, "Info", Color32::GRAY),
+        Risk::Threat => (icon::SHIELD_WARNING, t("Berbahaya", "Dangerous"), DANGER),
     }
 }
 
@@ -142,8 +145,14 @@ fn open(args: &[&str]) {
     let _ = Command::new("open").args(args).spawn();
 }
 
+/// Item yang bisa dicentang: punya aksi nyata dan bukan sekadar info.
 fn selectable(i: &Item) -> bool {
-    i.risk != Risk::Info
+    i.risk != Risk::Info && i.action != scan::Action::None
+}
+
+fn threats(items: &[Item]) -> (usize, usize) {
+    let sec = items.iter().filter(|i| i.group == Group::Security);
+    sec.fold((0, 0), |(t, r), i| (t + (i.risk == Risk::Threat) as usize, r + (i.risk == Risk::Review) as usize))
 }
 
 fn setup_style(ctx: &egui::Context) {
@@ -339,7 +348,7 @@ impl App {
         })
     }
 
-    /// Kategori yang punya isi, urut seperti di sidebar. Dipakai juga untuk pintasan ⌘2–⌘7.
+    /// Kategori yang punya isi, urut seperti di sidebar. Dipakai juga untuk pintasan ⌘2–⌘8.
     fn groups(&self) -> Vec<Group> {
         Group::ALL.into_iter().filter(|g| self.items.iter().any(|i| i.group == *g)).collect()
     }
@@ -361,7 +370,7 @@ impl App {
         if !self.scanned {
             return;
         }
-        let nums = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7];
+        let nums = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8];
         let groups = self.groups();
         for (n, k) in nums.into_iter().enumerate() {
             if cmd(k) {
@@ -427,7 +436,7 @@ impl App {
         let mut target: Option<Rect> = None;
         let mut clicked: Option<View> = None;
         let current = self.view;
-        let mut nav = |ui: &mut egui::Ui, view: View, glyph: &str, color: Color32, title: &str, size: Option<u64>, key: usize| {
+        let mut nav = |ui: &mut egui::Ui, view: View, glyph: &str, color: Color32, title: &str, right: String, right_color: Color32, key: usize| {
             let on = current == view;
             let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
             if on {
@@ -440,21 +449,28 @@ impl App {
             ui.painter().rect_filled(tile, CornerRadius::same(7), color.gamma_multiply(0.16 + 0.84 * on_t));
             ui.painter().text(tile.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(14.0), if on_t > 0.5 { Color32::WHITE } else { color });
             line(ui.painter(), pos2(rect.min.x + 42.0, rect.center().y - 8.5), title, 13.5, p.text, rect.width() - 110.0);
-            let right = size.map(fmt_bytes).unwrap_or_default();
-            ui.painter().text(pos2(rect.max.x - 10.0, rect.center().y), Align2::RIGHT_CENTER, right, FontId::proportional(12.0), p.weak);
+            ui.painter().text(pos2(rect.max.x - 10.0, rect.center().y), Align2::RIGHT_CENTER, right, FontId::proportional(12.0), right_color);
             if resp.on_hover_text(format!("⌘{key}")).clicked() {
                 clicked = Some(view);
             }
         };
-        nav(ui, View::Overview, icon::SQUARES_FOUR, ACCENT, t("Ringkasan", "Overview"), None, 1);
+        nav(ui, View::Overview, icon::SQUARES_FOUR, ACCENT, t("Ringkasan", "Overview"), String::new(), p.weak, 1);
         if self.scanned {
             ui.add_space(10.0);
             ui.label(RichText::new(t("KATEGORI", "CATEGORIES")).size(11.0).color(p.weak));
             ui.add_space(2.0);
+            let (danger, review) = threats(&self.items);
             let stats: Vec<(Group, u64)> = self.groups().into_iter().map(|g| (g, self.group_stats(g).0)).collect();
             for (n, (g, total)) in stats.into_iter().enumerate() {
                 let (glyph, color) = group_look(g);
-                nav(ui, View::Category(g), glyph, color, g.title(), Some(total), n + 2);
+                // Keamanan menampilkan jumlah temuan, bukan ukuran.
+                let (right, rc) = match g {
+                    Group::Security if danger > 0 => (format!("{danger} {}", t("bahaya", if danger == 1 { "threat" } else { "threats" })), DANGER),
+                    Group::Security if review > 0 => (format!("{review} {}", t("periksa", "to review")), AMBER),
+                    Group::Security => (t("aman", "clear").to_string(), ACCENT),
+                    _ => (fmt_bytes(total), p.weak),
+                };
+                nav(ui, View::Category(g), glyph, color, g.title(), right, rc, n + 2);
             }
         }
         if let Some(r) = target {
@@ -469,7 +485,7 @@ impl App {
         // Status disk, izin, bahasa, dan pintasan di dasar sidebar.
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
             ui.add_space(14.0);
-            let keys = t("⌘1–7 pindah · ↑↓ kategori · ⌘F cari · ⌘R pindai · Esc kembali", "⌘1–7 jump · ↑↓ categories · ⌘F search · ⌘R scan · Esc back");
+            let keys = t("⌘1–8 pindah · ↑↓ kategori · ⌘F cari · ⌘R pindai · Esc kembali", "⌘1–8 jump · ↑↓ categories · ⌘F search · ⌘R scan · Esc back");
             ui.label(RichText::new(keys).size(10.5).color(p.weak));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
@@ -602,10 +618,12 @@ impl App {
 
     fn overview(&mut self, ui: &mut egui::Ui, p: Pal, anim: f64) {
         self.hero(ui, p);
+        ui.add_space(14.0);
+        self.security_banner(ui, p);
         ui.add_space(22.0);
         ui.label(RichText::new(t("Kategori", "Categories")).size(18.0).strong());
         ui.add_space(8.0);
-        let groups: Vec<(Group, (u64, u64, usize))> = self.groups().into_iter().map(|g| (g, self.group_stats(g))).collect();
+        let groups: Vec<(Group, (u64, u64, usize))> = self.groups().into_iter().filter(|g| *g != Group::Security).map(|g| (g, self.group_stats(g))).collect();
         let cols = if ui.available_width() > 760.0 { 3 } else { 2 };
         let gap = 14.0;
         let w = (ui.available_width() - gap * (cols as f32 - 1.0)) / cols as f32;
@@ -627,6 +645,32 @@ impl App {
         if let Some(g) = open_group {
             let ctx = ui.ctx().clone();
             self.go(&ctx, View::Category(g));
+        }
+    }
+
+    /// Status keamanan singkat di ringkasan; klik untuk membuka kategori Keamanan.
+    fn security_banner(&mut self, ui: &mut egui::Ui, p: Pal) {
+        let (danger, review) = threats(&self.items);
+        let (glyph, color, title, sub) = if danger > 0 {
+            (icon::SHIELD_WARNING, DANGER, i18n::bi(format!("{danger} temuan berbahaya"), format!("{danger} dangerous finding{}", if danger == 1 { "" } else { "s" })), t("Periksa dan karantina sekarang.", "Review and quarantine them now."))
+        } else if review > 0 {
+            (icon::SHIELD_WARNING, AMBER, i18n::bi(format!("{review} temuan perlu diperiksa"), format!("{review} finding{} to review", if review == 1 { "" } else { "s" })), t("Belum tentu berbahaya, tapi sebaiknya dicek.", "Not necessarily harmful, but worth a look."))
+        } else {
+            (icon::SHIELD_CHECK, ACCENT, i18n::bi("Tidak ada ancaman terdeteksi", "No threats detected"), t("Berdasarkan pemeriksaan heuristik terakhir.", "Based on the last heuristic check."))
+        };
+        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::click());
+        let hover = ui.ctx().animate_bool_with_time(resp.id.with("hover"), resp.hovered(), 0.15);
+        let painter = ui.painter();
+        painter.rect(rect, CornerRadius::same(16), color.gamma_multiply(0.10 + 0.06 * hover), Stroke::new(1.0, color.gamma_multiply(0.35)), egui::StrokeKind::Inside);
+        let tile = Rect::from_center_size(pos2(rect.min.x + 36.0, rect.center().y), vec2(36.0, 36.0));
+        painter.rect_filled(tile, CornerRadius::same(10), color.gamma_multiply(0.18));
+        painter.text(tile.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(20.0), color);
+        painter.text(pos2(rect.min.x + 66.0, rect.center().y - 10.0), Align2::LEFT_CENTER, format!("{} · {}", t("Keamanan", "Security"), pick(&title)), FontId::proportional(15.0), p.text);
+        painter.text(pos2(rect.min.x + 66.0, rect.center().y + 11.0), Align2::LEFT_CENTER, sub, FontId::proportional(12.5), p.weak);
+        painter.text(pos2(rect.max.x - 20.0 + 3.0 * hover, rect.center().y), Align2::RIGHT_CENTER, icon::CARET_RIGHT, FontId::proportional(16.0), p.weak);
+        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            let ctx = ui.ctx().clone();
+            self.go(&ctx, View::Category(Group::Security));
         }
     }
 
@@ -670,14 +714,25 @@ impl App {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 ui.label(RichText::new(g.title()).size(22.0).strong());
-                let detail = if g == Group::AppData {
+                let (danger, review) = threats(&self.items);
+                let detail = if g == Group::Security {
+                    pick(&i18n::bi(format!("{n} temuan · {danger} berbahaya · {review} perlu diperiksa"), format!("{n} finding{} · {danger} dangerous · {review} to review", if n == 1 { "" } else { "s" }))).to_string()
+                } else if g == Group::AppData {
                     format!("{n} {} · {}", t("aplikasi", "apps"), fmt_bytes(total))
                 } else {
                     format!("{n} {} · {} · {} {}", t("item", "items"), fmt_bytes(total), fmt_bytes(sel), t("terpilih", "selected"))
                 };
                 ui.label(RichText::new(detail).color(p.weak));
             });
-            if g != Group::AppData {
+            if g == Group::Security {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add(ghost(format!("{}  {}", icon::FOLDER_OPEN, t("Buka karantina", "Open quarantine")))).clicked() {
+                        let q = security::quarantine_dir();
+                        let _ = std::fs::create_dir_all(&q);
+                        open(&[&q.to_string_lossy()]);
+                    }
+                });
+            } else if g != Group::AppData {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let all_on = self.items.iter().filter(|i| i.group == g).all(|i| i.checked);
                     let label = if all_on { t("Batalkan semua", "Deselect all") } else { t("Pilih semua", "Select all") };
@@ -848,6 +903,15 @@ impl App {
                     format!("{n_sel} items will be deleted. They skip the Trash and can't be restored."),
                 );
                 ui.label(RichText::new(pick(&body)).color(p.weak));
+                let quarantined = self.items.iter().filter(|i| i.checked && i.action == scan::Action::Quarantine).count();
+                if quarantined > 0 {
+                    ui.add_space(6.0);
+                    let q = i18n::bi(
+                        format!("{quarantined} temuan keamanan dipindah ke karantina dan bisa dikembalikan."),
+                        format!("{quarantined} security findings are moved to quarantine and can be restored."),
+                    );
+                    ui.label(RichText::new(format!("{}  {}", icon::SHIELD_CHECK, pick(&q))).color(ACCENT));
+                }
                 if review > 0 {
                     ui.add_space(8.0);
                     let warn = i18n::bi(format!("{review} item berlabel \"Periksa dulu\" ikut terpilih."), format!("{review} items marked \"Review first\" are selected."));
