@@ -29,6 +29,8 @@ pub enum Action {
     AdminShell(String),
     /// Pindahkan ke folder karantina (bisa dikembalikan), untuk temuan keamanan.
     Quarantine,
+    /// Pindahkan aplikasi (path item) dan sisa filenya ke Trash.
+    Uninstall(Vec<PathBuf>),
     None,
 }
 
@@ -41,10 +43,11 @@ pub enum Group {
     Large,
     AppData,
     Security,
+    Apps,
 }
 
 impl Group {
-    pub const ALL: [Group; 7] = [Group::Security, Group::Project, Group::DevCache, Group::AppCache, Group::System, Group::Large, Group::AppData];
+    pub const ALL: [Group; 8] = [Group::Security, Group::Project, Group::DevCache, Group::AppCache, Group::System, Group::Large, Group::AppData, Group::Apps];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -55,6 +58,7 @@ impl Group {
             Group::Large => t("File besar & installer", "Large files & installers"),
             Group::AppData => t("Data aplikasi", "App data"),
             Group::Security => t("Keamanan", "Security"),
+            Group::Apps => t("Hapus aplikasi", "Uninstall apps"),
         }
     }
 
@@ -66,6 +70,10 @@ impl Group {
             Group::System => t("Trash, log, snapshot Time Machine, lampiran Mail, backup iPhone.", "Trash, logs, local Time Machine snapshots, Mail attachments, iPhone backups."),
             Group::Large => t("File di atas 500 MB dan installer di atas 50 MB. Tidak pernah dicentang otomatis.", "Files over 500 MB and installers over 50 MB. Never checked automatically."),
             Group::AppData => t("Hanya info. Hapus lewat pengaturan aplikasinya.", "Info only. Clear it from the app's own settings."),
+            Group::Apps => t(
+                "Aplikasi di /Applications dan ~/Applications beserta sisa filenya di ~/Library (data, cache, preferensi, container, LaunchAgent). Semua dipindah ke Trash. Aplikasi bawaan Apple tidak ditampilkan. Tidak pernah dicentang otomatis.",
+                "Apps in /Applications and ~/Applications with their leftovers in ~/Library (data, caches, preferences, containers, LaunchAgents). Everything moves to the Trash. Built-in Apple apps are not listed. Never checked automatically.",
+            ),
             Group::Security => t(
                 "Pemeriksaan heuristik: LaunchAgent/Daemon, adware yang dikenal, tanda ransomware, aplikasi yang ditolak Gatekeeper, program tak bertanda tangan, profil konfigurasi, dan ClamAV bila terpasang. Bukan pengganti antivirus; XProtect bawaan macOS tetap aktif. Temuan dipindah ke karantina, bukan dihapus.",
                 "Heuristic checks: LaunchAgents/Daemons, known adware, ransomware signs, apps rejected by Gatekeeper, unsigned programs, configuration profiles, and ClamAV if installed. Not a replacement for antivirus; macOS XProtect stays active. Findings are moved to quarantine, not deleted.",
@@ -288,6 +296,12 @@ fn demo_items(prog: &Progress) -> Vec<Item> {
         .collect();
     items.sort_by(|a, b| b.size.cmp(&a.size));
     items.extend(threats);
+    let demo_apps = [
+        ("Android Studio", 4_800_000_000_u64, "Aplikasi + 6 sisa file: Application Support, Caches, Logs, Preferences, Saved Application State.\x1fApp + 6 leftover items: Application Support, Caches, Logs, Preferences, Saved Application State."),
+        ("Unity Hub", 1_300_000_000, "Aplikasi + 4 sisa file: Application Support, Caches, Preferences.\x1fApp + 4 leftover items: Application Support, Caches, Preferences."),
+        ("Zoom", 410_000_000, "Aplikasi + 5 sisa file: Application Support, Caches, LaunchAgents, Preferences.\x1fApp + 5 leftover items: Application Support, Caches, LaunchAgents, Preferences."),
+    ];
+    items.extend(demo_apps.into_iter().map(|(label, size, note)| Item { group: Apps, label: label.into(), path: None, size: Some(size), risk: Review, action: Action::Uninstall(Vec::new()), note: note.into(), checked: false }));
     items
 }
 
@@ -388,6 +402,8 @@ pub fn scan(prog: &Progress) -> Vec<Item> {
     items.extend(command_items(&home));
     prog.set(t("pemeriksaan keamanan", "security checks"));
     items.extend(crate::security::check(prog, ransom));
+    prog.set(t("aplikasi terpasang", "installed apps"));
+    items.extend(crate::apps::items(prog));
     items.sort_by(|a, b| b.size.cmp(&a.size));
     items
 }

@@ -99,7 +99,7 @@ fn is_macho(path: &Path) -> bool {
     fs::File::open(path).and_then(|mut f| f.read_exact(&mut buf)).is_ok() && matches!(u32::from_be_bytes(buf), 0xfeedface | 0xfeedfacf | 0xcefaedfe | 0xcffaedfe | 0xcafebabe)
 }
 
-fn plist_value(plist: &Path, key: &str, fmt: &str) -> Option<String> {
+pub(crate) fn plist_value(plist: &Path, key: &str, fmt: &str) -> Option<String> {
     let out = Command::new("plutil").args(["-extract", key, fmt, "-o", "-"]).arg(plist).output().ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }

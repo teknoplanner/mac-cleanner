@@ -1,3 +1,4 @@
+mod apps;
 mod clean;
 mod i18n;
 mod scan;
@@ -70,6 +71,7 @@ fn group_look(g: Group) -> (&'static str, Color32) {
         Group::Large => (icon::FILE_ARCHIVE, Color32::from_rgb(214, 76, 120)),
         Group::AppData => (icon::DATABASE, Color32::from_rgb(130, 132, 140)),
         Group::Security => (icon::SHIELD_CHECKERED, Color32::from_rgb(220, 64, 80)),
+        Group::Apps => (icon::PACKAGE, Color32::from_rgb(20, 150, 170)),
     }
 }
 
@@ -370,7 +372,7 @@ impl App {
         if !self.scanned {
             return;
         }
-        let nums = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8];
+        let nums = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9];
         let groups = self.groups();
         for (n, k) in nums.into_iter().enumerate() {
             if cmd(k) {
@@ -485,7 +487,7 @@ impl App {
         // Status disk, izin, bahasa, dan pintasan di dasar sidebar.
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
             ui.add_space(14.0);
-            let keys = t("⌘1–8 pindah · ↑↓ kategori · ⌘F cari · ⌘R pindai · Esc kembali", "⌘1–8 jump · ↑↓ categories · ⌘F search · ⌘R scan · Esc back");
+            let keys = t("⌘1–9 pindah · ↑↓ kategori · ⌘F cari · ⌘R pindai · Esc kembali", "⌘1–9 jump · ↑↓ categories · ⌘F search · ⌘R scan · Esc back");
             ui.label(RichText::new(keys).size(10.5).color(p.weak));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
@@ -911,6 +913,15 @@ impl App {
                         format!("{quarantined} security findings are moved to quarantine and can be restored."),
                     );
                     ui.label(RichText::new(format!("{}  {}", icon::SHIELD_CHECK, pick(&q))).color(ACCENT));
+                }
+                let apps = self.items.iter().filter(|i| i.checked && matches!(i.action, scan::Action::Uninstall(_))).count();
+                if apps > 0 {
+                    ui.add_space(6.0);
+                    let a = i18n::bi(
+                        format!("{apps} aplikasi dan sisa filenya dipindah ke Trash. Kosongkan Trash untuk melegakan ruang."),
+                        format!("{apps} apps and their leftovers move to the Trash. Empty the Trash to free the space."),
+                    );
+                    ui.label(RichText::new(format!("{}  {}", icon::PACKAGE, pick(&a))).color(ACCENT));
                 }
                 if review > 0 {
                     ui.add_space(8.0);

@@ -7,7 +7,7 @@
 <p align="center">
   A native macOS app written in Rust that frees disk space taken by caches, build output, and large files,<br>
   built for <b>mobile developers (React Native, Android, iOS, Unity)</b> and <b>Next.js / Node</b> developers.<br>
-  It also runs heuristic security checks for malware, adware, and ransomware signs.
+  It also uninstalls apps together with their leftovers and runs heuristic security checks for malware, adware, and ransomware signs.
 </p>
 
 <p align="center">
@@ -15,6 +15,7 @@
   <a href="#install">Install</a> ·
   <a href="#usage">Usage</a> ·
   <a href="#how-it-decides-what-is-safe">Safety</a> ·
+  <a href="#uninstalling-apps">Uninstall apps</a> ·
   <a href="#security-checks">Security checks</a>
 </p>
 
@@ -35,7 +36,7 @@ Mac Cleaner scans your whole user folder, groups what it finds, and **pre-select
 ## Features
 
 - **Scans the whole Mac** (your home folder and `/Users/Shared`) in parallel. On a MacBook with ~460 GB of data, the storage scan takes about 20 seconds; with the security checks, about 45 seconds.
-- **7 categories**, each with its total size:
+- **8 categories**, each with its total size:
   | Category | Examples |
   |---|---|
   | Security | Suspicious LaunchAgents/Daemons, known adware, ransomware signs, apps rejected by Gatekeeper, unsigned programs, configuration profiles, ClamAV results |
@@ -45,10 +46,11 @@ Mac Cleaner scans your whole user folder, groups what it finds, and **pre-select
   | System & Trash | Trash, logs, local Time Machine snapshots, Mail attachments, iPhone backups |
   | Large files & installers | Files ≥ 500 MB, and `.dmg/.pkg/.apk/.aab/.ipa/.xip/.iso` ≥ 50 MB |
   | App data (info) | `Application Support` / `Containers` folders ≥ 1 GB. Shown only so you know where your storage goes. |
+  | Uninstall apps | Every third-party app in `/Applications` and `~/Applications` with the size of the app plus its leftovers in `~/Library` |
 - **Safe defaults.** `node_modules`, Pods, and Unity `Library` folders of projects **active in the last 30 days** stay unchecked.
 - **Storage ring gauge** that shows how much space you will get back before you delete anything.
 - **Search** across all categories (⌘F).
-- **Keyboard navigation:** ⌘1–8 jump between pages, ↑↓ switch categories, ⌘R rescan, ⌘⌫ clean, Esc go back.
+- **Keyboard navigation:** ⌘1–9 jump between pages, ↑↓ switch categories, ⌘R rescan, ⌘⌫ clean, Esc go back.
 - **Two languages:** Indonesian and English. It follows your macOS language, can be switched from the sidebar, and remembers your choice.
 - **Light/dark theme** that follows macOS.
 - **Animations:** page transitions, a sliding sidebar highlight, counting numbers, cards that lift on hover, and rows that fade in one after another.
@@ -61,8 +63,10 @@ Mac Cleaner scans your whole user folder, groups what it finds, and **pre-select
 | ![Overview](docs/overview-dark-en.png) | ![Security](docs/security-light-en.png) |
 | **Category (light, Indonesian)** | **Search** |
 | ![Category](docs/category-light-id.png) | ![Search](docs/search-dark-en.png) |
-| **Clean confirmation** | **Start screen** |
-| ![Confirmation](docs/confirm-light-en.png) | ![Start screen](docs/empty-dark-id.png) |
+| **Uninstall apps** | **Clean confirmation** |
+| ![Uninstall apps](docs/apps-dark-en.png) | ![Confirmation](docs/confirm-light-en.png) |
+
+![Start screen](docs/empty-dark-id.png)
 
 ## Install
 
@@ -111,7 +115,7 @@ freshclam   # downloads virus definitions; see `brew info clamav` for the config
 1. Click **Scan** (or press ⌘R).
 2. Check the **Overview**: how much you can free, which categories are largest, and whether the security check found anything.
 3. Open a category to check or uncheck items. Click the Finder icon to see what's inside.
-4. Click **Clean X GB**, then confirm. **Files are deleted permanently, not moved to the Trash.** Security findings are moved to quarantine instead.
+4. Click **Clean X GB**, then confirm. **Files are deleted permanently, not moved to the Trash.** Uninstalled apps go to the Trash, and security findings go to quarantine.
 
 You can also print scan results in the terminal without deleting anything:
 
@@ -136,9 +140,25 @@ You can also print scan results in the terminal without deleting anything:
 - Only paths inside your home folder or `/Users/Shared` can be deleted.
 - `~`, `~/Library`, `~/Documents`, `~/Desktop`, `~/Downloads`, and other top-level folders are always refused.
 - Symlinks are never followed, so nothing outside the target folder is deleted.
+- Read-only folders you own (for example the DotSlash cache used by React Native DevTools) are made writable first, so they can be removed.
 - Hardlinks (for example the pnpm store) are counted once, so sizes aren't inflated.
 - `.app` bundles, the Photos Library, and similar packages are not entered while scanning.
 - Time Machine snapshots are deleted with `tmutil` and ask for an admin password. Docker uses `docker system prune -af`; volumes are kept.
+
+## Uninstalling apps
+
+The **Uninstall apps** category lists every app in `/Applications` and `~/Applications` (including one level of subfolders). Built-in Apple apps (`com.apple.*`) and Mac Cleaner itself are not listed.
+
+For each app it finds leftovers in `~/Library` by bundle ID and app name: `Application Support`, `Application Scripts`, `Caches`, `Containers`, `Cookies`, `Group Containers`, `HTTPStorages`, `LaunchAgents`, `Logs`, `Preferences`, `Saved Application State`, and `WebKit`.
+
+When you clean a selected app:
+
+- The app must be closed first. A running app is skipped with an error.
+- LaunchAgents of the app are stopped with `launchctl bootout`.
+- The app and all leftovers are **moved to the Trash**, so you can still restore them. Empty the Trash to free the space.
+- Apps owned by root (most App Store apps) ask for an admin password.
+- Leftovers of another installed app are never matched: removing `com.google.Chrome` keeps the data of `com.google.Chrome.canary`.
+- Shared folders such as a Microsoft Office group container are kept, because other apps still use them. System-wide files in `/Library` are not touched.
 
 ## Security checks
 
@@ -168,6 +188,7 @@ src/
   main.rs      UI (egui/eframe): sidebar, overview, categories, search, dialogs, animations, shortcuts
   scan.rs      Scan rules and logic, categories, on-disk sizes, demo data
   security.rs  Security heuristics, Gatekeeper/codesign checks, ClamAV, quarantine
+  apps.rs      App uninstaller: installed apps, leftover matching, move to Trash
   clean.rs     Deletion with path safeguards, and system commands (brew, simctl, tmutil, docker)
   i18n.rs      Indonesian/English strings
 assets/
@@ -181,7 +202,7 @@ To add a new kind of junk, add one line to the `KNOWN` table (global paths) or t
 ## Development
 
 ```bash
-cargo test                 # unit tests: scan rules, delete guards, symlinks, hardlinks, languages, security heuristics, quarantine
+cargo test                 # unit tests: scan rules, delete guards, symlinks, hardlinks, languages, security heuristics, quarantine, read-only folders, app leftover matching
 cargo run --release        # run the app
 MC_DEMO=1 cargo run        # run with demo data (no disk scan)
 ```
@@ -189,7 +210,7 @@ MC_DEMO=1 cargo run        # run with demo data (no disk scan)
 The screenshots and GIF in this README are generated by the app itself:
 
 ```bash
-# One screenshot: MC_VIEW = empty | overview | search | confirm | 0–6 (category index, 0 = Security)
+# One screenshot: MC_VIEW = empty | overview | search | confirm | 0–7 (category index, 0 = Security, 7 = Uninstall apps)
 MC_DEMO=1 MC_THEME=dark MC_LANG=en MC_SHOT=/tmp/shot.rgba MC_VIEW=overview ./target/release/mac-cleaner
 
 # Record the animated tour as frames (then combine them into a GIF with ffmpeg)
